@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GPX Optimizer • One‑file App</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <style>
+    :root{--bg:#0b0f14;--panel:#121821;--muted:#93a1b1;--txt:#e6edf3;--acc:#69db7c;--acc2:#ffd43b;--err:#ff6b6b}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Apple Color Emoji","Segoe UI Emoji"}
+    header{padding:14px 18px;background:linear-gradient(90deg,#0e1420,#0c1724);border-bottom:1px solid #1d2633}
+    h1{margin:0;font-size:18px;font-weight:700}
+    .wrap{display:grid;grid-template-columns:360px 1fr;gap:14px;padding:14px}
+    @media (max-width: 980px){.wrap{grid-template-columns:1fr}}
+    .card{background:var(--panel);border:1px solid #1f2a3a;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+    .card h2{margin:0;padding:12px 12px;border-bottom:1px solid #1f2a3a;font-size:14px;color:#b7c4d6}
+    .card .body{padding:12px}
+    textarea, input[type="text"], input[type="number"], select{width:100%;background:#0d1320;color:var(--txt);border:1px solid #253144;border-radius:8px;padding:8px}
+    label{display:block;margin:8px 0 4px;color:#cbd6e3}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+    button{background:#1e2a3a;border:1px solid #2b3b53;color:#e7eef8;border-radius:10px;padding:8px 12px;font-weight:600;cursor:pointer}
+    button.primary{background:linear-gradient(180deg,#1b7c3f,#176b36);border-color:#1e7d41}
+    button.warn{background:#3a2a1e;border-color:#53422b}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    #map{height:70vh;border-radius:12px}
+    .pill{display:inline-flex;align-items:center;gap:6px;background:#0e1624;border:1px solid #253144;color:#9fb3c8;padding:6px 8px;border-radius:999px;font-size:12px}
+    .muted{color:var(--muted)}
+    .hr{height:1px;background:#1f2a3a;margin:10px 0}
+    .k{color:#8ec9ff}
+    .ok{color:var(--acc)}
+    .err{color:var(--err)}
+    .mini{font-size:12px;color:#a8b6c7}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>GPX Optimizer — paste/upload coordinates → choose algorithm → optimize → download GPX</h1>
+  </header>
+
+  <div class="wrap">
+    <section class="card">
+      <h2>Input</h2>
+      <div class="body">
+        <label for="coords">Coordinates (one per line, <span class="k">lat,lon</span>)</label>
+        <textarea id="coords" rows="10" placeholder="10.533164,106.412968\n10.548793,106.415892\n…"></textarea>
+        <div class="row" style="margin-top:8px">
+          <div>
+            <label for="file">Or upload CSV/TXT</label>
+            <input id="file" type="file" accept=".csv,.txt,.tsv,.json" />
+          </div>
+          <div>
+            <label for="dedupe">Pre‑clean</label>
+            <select id="dedupe">
+              <option value="none">No cleaning</option>
+              <option value="dedupe">Remove exact duplicates</option>
+              <option value="cluster">Cluster near‑dupes (&lt; 8 m)</option>
+            </select>
+          </div>
+        </div>
+        <div class="hr"></div>
+        <label>Algorithm</label>
+        <div class="row">
+          <select id="alg">
+            <option value="nn">Nearest‑Neighbor (multi‑start)</option>
+            <option value="cheapest">Cheapest insertion</option>
+            <option value="farthest">Farthest insertion</option>
+            <option value="tsp">TSP (auto: multi‑start + 2‑opt/3‑opt)</option>
+          </select>
+          <select id="refine">
+            <option value="2opt">Refine: 2‑opt</option>
+            <option value="3opt">Refine: 3‑opt (light)</option>
+            <option value="2opt,3opt">Refine: 2‑opt → 3‑opt</option>
+            <option value="2opt,sa">Refine: 2‑opt → anneal</option>
+            <option value="none">No refinement</option>
+          </select>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="loop" checked/> Close loop (return to start)</label>
+          <label><input type="checkbox" id="reverse"/> Reverse after optimize (try both ways)</label>
+        </div>
+        <div class="hr"></div>
+        <label>TSP tuning (when Algorithm = TSP)</label>
+        <div class="row">
+          <div>
+            <label for="time">Improve time (ms)</label>
+            <input id="time" type="number" min="100" step="100" value="3000" />
+          </div>
+          <div>
+            <label for="seeds">Starts</label>
+            <input id="seeds" type="number" min="1" max="256" step="1" value="32" />
+          </div>
+        </div>
+        <div class="hr"></div>
+        <label>Optional road‑snap via OSRM (requires a reachable OSRM server)</label>
+        <div class="row">
+          <input id="osrm" type="text" placeholder="http://localhost:5000  (or leave blank)"/>
+          <select id="profile">
+            <option value="foot">foot</option>
+            <option value="bike">bike</option>
+            <option value="driving">driving</option>
+          </select>
+        </div>
+        <div class="mini muted" style="margin-top:6px">If left blank, geometry uses straight lines (no external calls). Public OSRM may rate‑limit; self‑host for reliability.</div>
+        <div class="btns">
+          <button class="primary" id="run">Optimize</button>
+          <button id="download" disabled>Download GPX</button>
+          <span id="status" class="pill">Ready</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Map & Results</h2>
+      <div class="body">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+          <span class="pill">Points: <b id="count">0</b></span>
+          <span class="pill">Length (straight): <b id="len">0.00 km</b></span>
+          <span class="pill">Snapped length: <b id="lenSnap">—</b></span>
+        </div>
+        <div id="map"></div>
+      </div>
+    </section>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    // ======= Utilities =======
+    function toRad(d){return d*Math.PI/180}
+    function hav(a,b){const [lat1,lon1]=a,[lat2,lon2]=b;const R=6371000;const dφ=toRad(lat2-lat1), dλ=toRad(lon2-lon1);const φ1=toRad(lat1), φ2=toRad(lat2);const h=Math.sin(dφ/2)**2+Math.cos(φ1)*Math.cos(φ2)*Math.sin(dλ/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+    function totalLength(order, pts, loop){let s=0;for(let i=0;i<order.length-1;i++) s+=hav(pts[order[i]], pts[order[i+1]]); if(loop && order.length>1) s+=hav(pts[order.at(-1)], pts[order[0]]); return s}
+    function parseText(txt){const lines=txt.replace(/;/g,'\n').split(/\n+/).map(s=>s.trim()).filter(Boolean); const out=[]; for(const ln of lines){const m=ln.split(/[ ,\t]+/).filter(Boolean); if(m.length>=2){const lat=parseFloat(m[0]), lon=parseFloat(m[1]); if(Number.isFinite(lat)&&Number.isFinite(lon)) out.push([lat,lon])}} return out}
+    function dedupePoints(pts){const seen=new Set(); const out=[]; for(const p of pts){const k=p[0].toFixed(6)+","+p[1].toFixed(6); if(!seen.has(k)){seen.add(k); out.push(p)}} return out}
+    function clusterNear(pts, eps=8){ // meters
+      const out=[]; const used=new Array(pts.length).fill(false);
+      for(let i=0;i<pts.length;i++){ if(used[i]) continue; const group=[pts[i]]; used[i]=true; for(let j=i+1;j<pts.length;j++){ if(used[j]) continue; if(hav(pts[i], pts[j])<eps){ group.push(pts[j]); used[j]=true } } // average cluster
+        const lat=group.reduce((a,b)=>a+b[0],0)/group.length; const lon=group.reduce((a,b)=>a+b[1],0)/group.length; out.push([lat,lon]); }
+      return out
+    }
+
+    // ======= Construction algorithms =======
+    function nn(pts, start=0){const n=pts.length; const used=Array(n).fill(false); const route=[start]; used[start]=true; for(let k=1;k<n;k++){const last=route.at(-1); let best=-1, bestD=Infinity; for(let i=0;i<n;i++) if(!used[i]){const d=hav(pts[last], pts[i]); if(d<bestD){bestD=d; best=i}} used[best]=true; route.push(best)} return route}
+    function bestSeedNN(pts, k=64){const n=pts.length; const idx=[...Array(n).keys()]; for(let i=idx.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1)); [idx[i],idx[j]]=[idx[j],idx[i]]} let best=null, bestLen=Infinity; for(const s of idx.slice(0, Math.min(k,n))){const r=nn(pts,s); const L=totalLength(r,pts,false); if(L<bestLen){best=r; bestLen=L}} return best}
+    function cheapestInsertion(pts){const n=pts.length; if(n<=2) return [...Array(n).keys()]; let a=0,b=1,bd=Infinity; for(let i=0;i<n;i++) for(let j=i+1;j<n;j++){const d=hav(pts[i],pts[j]); if(d<bd){bd=d;a=i;b=j}} const route=[a,b]; const rem=[...Array(n).keys()].filter(i=>!route.includes(i)); while(rem.length){let bestIdx=-1, bestPos=-1, inc=Infinity; for(const k of rem){for(let pos=0; pos<=route.length; pos++){ let add; if(pos===0) add=hav(pts[k], pts[route[0]]); else if(pos===route.length) add=hav(pts[route.at(-1)], pts[k]); else {const A=route[pos-1], B=route[pos]; add=hav(pts[A],pts[k])+hav(pts[k],pts[B])-hav(pts[A],pts[B])} if(add<inc){inc=add; bestIdx=k; bestPos=pos}} } route.splice(bestPos,0,bestIdx); rem.splice(rem.indexOf(bestIdx),1)} return route}
+    function farthestInsertion(pts){const n=pts.length; if(n<=2) return [...Array(n).keys()]; let A=0,B=1,fd=-1; for(let i=0;i<n;i++) for(let j=i+1;j<n;j++){const d=hav(pts[i],pts[j]); if(d>fd){fd=d;A=i;B=j}} const route=[A,B]; const rem=[...Array(n).keys()].filter(i=>!route.includes(i)); while(rem.length){ let pick=-1, pickD=-1; for(const k of rem){const dk=Math.min(...route.map(r=>hav(pts[k],pts[r]))); if(dk>pickD){pick=k; pickD=dk}} let bestPos=-1, inc=Infinity; for(let pos=0; pos<=route.length; pos++){ let add; if(pos===0) add=hav(pts[pick], pts[route[0]]); else if(pos===route.length) add=hav(pts[route.at(-1)], pts[pick]); else {const X=route[pos-1], Y=route[pos]; add=hav(pts[X],pts[pick])+hav(pts[pick],pts[Y])-hav(pts[X],pts[Y])} if(add<inc){inc=add; bestPos=pos}} route.splice(bestPos,0,pick); rem.splice(rem.indexOf(pick),1)} return route}
+
+    // TSP auto: try multiple starts/constructions + iterative improvement within time budget
+    async function tspAuto(pts, {timeMs=3000, starts=32}={}){
+      const n=pts.length; const deadline=performance.now()+Math.max(200,timeMs);
+      function refineAll(order){ order=twoOpt(order, pts, 3); order=threeOpt(order, pts, 800); return order }
+      let best=null, bestLen=Infinity;
+      // seeds: NN multi-start + cheapest + farthest + a couple random perms
+      const seeds=[]; const k=Math.min(starts, Math.max(3, n));
+      for(let i=0;i<k;i++) seeds.push(bestSeedNN(pts, 1+Math.floor(Math.random()*n)));
+      seeds.push(cheapestInsertion(pts));
+      seeds.push(farthestInsertion(pts));
+      // few randoms
+      for(let i=0;i<Math.min(4, Math.max(0, k-3)); i++){ const r=[...Array(n).keys()]; for(let a=n-1;a>0;a--){const b=Math.floor(Math.random()*(a+1)); [r[a],r[b]]=[r[b],r[a]]} seeds.push(r) }
+      for(const s of seeds){ if(performance.now()>deadline) break; let o=refineAll(s); const L=totalLength(o, pts, false); if(L<bestLen){best=o; bestLen=L} }
+      // hillclimb until time over
+      while(performance.now()<deadline){ let cand=twoOpt(best, pts, 1); cand=threeOpt(cand, pts, 300); const L=totalLength(cand, pts, false); if(L<bestLen){best=cand; bestLen=L} else break }
+      return best || bestSeedNN(pts, Math.min(64,n));
+    }
+
+    // ======= Refinements =======
+    function twoOpt(order, pts, passes=2){const o=order.slice(); const n=o.length; for(let p=0;p<passes;p++){ let improved=false; for(let i=1;i<n-2;i++){ for(let j=i+1;j<n-1;j++){ const A=o[i-1],B=o[i],C=o[j],D=o[j+1]; const gain=(hav(pts[A],pts[C])+hav(pts[B],pts[D]))-(hav(pts[A],pts[B])+hav(pts[C],pts[D])); if(gain<-1e-9){ o.splice(i, j-i+1, ...o.slice(i, j+1).reverse()); improved=true } } } if(!improved) break } return o }
+    function threeOpt(order, pts, tries=1200){let o=order.slice(); const n=o.length; function seg(a,b){return hav(pts[a],pts[b])} for(let t=0;t<tries;t++){ const i=1+Math.floor(Math.random()*(n-4)); const j=i+Math.floor(Math.random()*(n-i-3)); const k=j+1+Math.floor(Math.random()*(n-j-2)); const A=o[i-1],B=o[i],C=o[j],D=o[j+1],E=o[k],F=o[k+1]; const base=seg(A,B)+seg(C,D)+seg(E,F); const cand=[]; let c=o.slice(); c.splice(i, j-i+1, ...o.slice(i, j+1).reverse()); cand.push([seg(A,c[i])+seg(c[j],D)+seg(E,F), c]); c=o.slice(); c.splice(j+1, k-j, ...o.slice(j+1, k+1).reverse()); cand.push([seg(A,B)+seg(C,c[j+1])+seg(c[k],F), c]); c=o.slice(); c.splice(i, j-i+1, ...o.slice(i, j+1).reverse()); c.splice(j+1, k-j, ...c.slice(j+1, k+1).reverse()); cand.push([seg(A,c[i])+seg(c[j],c[j+1])+seg(c[k],F), c]); cand.sort((a,b)=>a[0]-b[0]); if(cand[0][0]+1e-9<base) o=cand[0][1] } return o }
+
+    function anneal(order, pts, iters=3000, t0=1.0, t1=0.001){let o=order.slice(); let best=o.slice(); let bestL=totalLength(o,pts,false); const n=o.length; function temp(k){return t0*Math.pow(t1/t0, k/iters)} for(let k=0;k<iters;k++){ const i=1+Math.floor(Math.random()*(n-2)); const j=i+Math.floor(Math.random()*(n-i-1)); const c=o.slice(); c.splice(i, j-i+1, ...o.slice(i, j+1).reverse()); const Lc=totalLength(c,pts,false), L=totalLength(o,pts,false); const d=Lc-L, T=temp(k); if(d<0 || Math.random()<Math.exp(-d/Math.max(T,1e-9))){ o=c; if(Lc<bestL){best=c; bestL=Lc} } } return best }
+
+    // ======= GPX and OSRM =======
+    function encodeGPX(track, waypoints, name="Optimized Route"){ let xml=[]; xml.push('<?xml version="1.0" encoding="UTF-8"?>'); xml.push('<gpx version="1.1" creator="gpx-optimizer" xmlns="http://www.topografix.com/GPX/1/1">'); xml.push('  <metadata><name>'+name+'</name></metadata>'); for(const [lat,lon] of waypoints){ xml.push(`  <wpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"></wpt>`)} xml.push('  <trk><name>'+name+'</name><trkseg>'); for(const [lat,lon] of track){ xml.push(`    <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"></trkpt>`)} xml.push('  </trkseg></trk>'); xml.push('</gpx>'); return xml.join('\n') }
+
+    async function osrmSnap(ordered, base, profile){ try{ const coords=ordered.map(([lat,lon])=>`${lon},${lat}`).join(';'); const url=`${base.replace(/\/$/,'')}/route/v1/${profile}/${coords}?overview=full&geometries=geojson`; const r=await fetch(url); if(!r.ok) throw new Error('HTTP '+r.status); const js=await r.json(); const line=js?.routes?.[0]?.geometry?.coordinates; if(!line) throw new Error('No geometry'); return line.map(([lon,lat])=>[lat,lon]) }catch(e){ console.warn('OSRM failed:', e); return null }
+    }
+
+    // ======= DOM wiring =======
+    const el={coords:document.getElementById('coords'), file:document.getElementById('file'), dedupe:document.getElementById('dedupe'), alg:document.getElementById('alg'), refine:document.getElementById('refine'), loop:document.getElementById('loop'), reverse:document.getElementById('reverse'), osrm:document.getElementById('osrm'), profile:document.getElementById('profile'), time:document.getElementById('time'), seeds:document.getElementById('seeds'), run:document.getElementById('run'), download:document.getElementById('download'), status:document.getElementById('status'), count:document.getElementById('count'), len:document.getElementById('len'), lenSnap:document.getElementById('lenSnap') }
+
+    // Leaflet map
+    const map=L.map('map',{zoomControl:true}); const osm=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map); let markerGroup=L.layerGroup().addTo(map); let routeLine=null; map.setView([20,0],2)
+
+    function draw(points, line){ markerGroup.clearLayers(); for(const p of points){ L.circleMarker(p,{radius:5,color:'#69db7c'}).addTo(markerGroup)} if(routeLine){ routeLine.remove(); routeLine=null } if(line && line.length){ routeLine=L.polyline(line,{weight:4,opacity:.9,color:'#4dabf7'}).addTo(map); map.fitBounds(routeLine.getBounds(),{padding:[20,20]}) } else if(points.length){ map.fitBounds(L.latLngBounds(points),{padding:[20,20]}) }
+    }
+
+    el.file.addEventListener('change', async (e)=>{ const f=e.target.files[0]; if(!f) return; const txt=await f.text(); el.coords.value=txt; })
+
+    function getPoints(){ let pts=parseText(el.coords.value); if(el.dedupe.value==='dedupe') pts=dedupePoints(pts); if(el.dedupe.value==='cluster') pts=clusterNear(pts,8); return pts }
+
+    async function run(){ const pts=getPoints(); el.count.textContent=pts.length; if(pts.length<2){ el.status.textContent='Need ≥ 2 points'; el.status.className='pill err'; draw([],[]); el.download.disabled=true; return }
+      // choose construction
+      let order=[]; const alg=el.alg.value; if(alg==='nn') order=bestSeedNN(pts, Math.min(64, pts.length)); else if(alg==='cheapest') order=cheapestInsertion(pts); else if(alg==='farthest') order=farthestInsertion(pts); else if(alg==='tsp') order=await tspAuto(pts, {timeMs: Number(el.time.value)||3000, starts: Number(el.seeds.value)||32});
+      // refinement
+      const refine=el.refine.value; if(refine.includes('2opt')) order=twoOpt(order, pts, 3); if(refine.includes('3opt')) order=threeOpt(order, pts, 1200); if(refine.includes('sa')) order=anneal(order, pts, 3000, 1.0, 0.0005);
+      let ordered=order.map(i=>pts[i]); if(el.reverse.checked){ const rev=[...ordered].reverse(); if(totalLength([...rev.keys()], rev, false) < totalLength([...ordered.keys()], ordered, false)) ordered=rev }
+      let track=[...ordered]; if(el.loop.checked) track.push(ordered[0]);
+      const straightKm=(totalLength([...ordered.keys()], ordered, el.loop.checked)/1000).toFixed(2); el.len.textContent=straightKm+' km'; el.lenSnap.textContent='—';
+      el.status.textContent='Optimized'; el.status.className='pill ok';
+
+      // optional OSRM snap
+      const base=el.osrm.value.trim(); if(base){ el.status.textContent='Snapping via OSRM…'; el.status.className='pill'; const snapped=await osrmSnap(ordered, base, el.profile.value); if(snapped && snapped.length){ track=snapped; const skm=(totalLength([...snapped.keys()], snapped, false)/1000).toFixed(2); el.lenSnap.textContent=skm+' km'; el.status.textContent='Snapped ✓'; el.status.className='pill ok' } else { el.status.textContent='OSRM failed; using straight line'; el.status.className='pill warn' } }
+
+      // draw
+      draw(ordered, track);
+
+      // enable download
+      const gpx=encodeGPX(track, ordered, `optimized_${alg}_${refine}`); const blob=new Blob([gpx],{type:'application/gpx+xml'}); const url=URL.createObjectURL(blob); el.download.disabled=false; el.download.onclick=()=>{ const a=document.createElement('a'); a.href=url; a.download='route.gpx'; a.click() };
+    }
+
+    el.run.addEventListener('click', run);
+
+    // live preview of pasted coords
+    el.coords.addEventListener('input', ()=>{ const pts=getPoints(); el.count.textContent=pts.length; draw(pts, []) })
+  </script>
+</body>
+</html>
